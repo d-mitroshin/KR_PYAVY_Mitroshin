@@ -4,8 +4,6 @@
 #include <fstream>
 #include <sstream>
 
-// ==================== ФУНКЦИИ ВАЛИДАЦИИ ====================
-
 // isCyrillicLetter — проверяет, является ли символ кириллической буквой (Windows-1251 и DOS-866)
 bool isCyrillicLetter(unsigned char c) {
     // Windows-1251: А-я (0xC0-0xFF), Ё (0xA8), ё (0xB8)
@@ -37,7 +35,7 @@ bool isLeapYear(int year) {
 }
 
 // validateDate — валидирует дату в формате ДД.ММ.ГГГГ
-int validateDate(const string& date, string& errorMsg) {
+int validateDate(const std::string& date, std::string& errorMsg) {
     if (date.length() != 10) {
         errorMsg = "Неверный формат. Ожидается строго ДД.ММ.ГГГГ";
         return 1;
@@ -46,9 +44,17 @@ int validateDate(const string& date, string& errorMsg) {
         errorMsg = "Неверный формат. Ожидается строго ДД.ММ.ГГГГ";
         return 1;
     }
-    int day = stoi(date.substr(0, 2));
-    int month = stoi(date.substr(3, 2));
-    int year = stoi(date.substr(6, 4));
+    // Все позиции кроме разделителей должны быть цифрами (защита stoi от мусора)
+    for (int i = 0; i < 10; i++) {
+        if (i == 2 || i == 5) continue;
+        if (!isDigit(static_cast<unsigned char>(date[i]))) {
+            errorMsg = "Неверный формат. Ожидается строго ДД.ММ.ГГГГ";
+            return 1;
+        }
+    }
+    int day = std::stoi(date.substr(0, 2));
+    int month = std::stoi(date.substr(3, 2));
+    int year = std::stoi(date.substr(6, 4));
     if (year < 1926 || year > 2026) {
         errorMsg = "Год вне допустимого диапазона (1926-2026гг).";
         return 2;
@@ -70,7 +76,7 @@ int validateDate(const string& date, string& errorMsg) {
 }
 
 // isValidTextWith — общая проверка текстового поля: непустое, без двойных/краевых пробелов
-bool isValidTextWith(const string& text, bool (*charAllowed)(unsigned char)) {
+bool isValidTextWith(const std::string& text, bool (*charAllowed)(unsigned char)) {
     if (text.empty()) return false;
     bool lastWasSpace = true; // Запрещает пробел в начале
     for (char ch : text) {
@@ -88,14 +94,14 @@ bool isValidTextWith(const string& text, bool (*charAllowed)(unsigned char)) {
 }
 
 // isValidEquipment — валидирует наименование оборудования
-bool isValidEquipment(const string& equipment) {
+bool isValidEquipment(const std::string& equipment) {
     return isValidTextWith(equipment, [](unsigned char c) {
         return isLatinLetter(c) || isCyrillicLetter(c) || isDigit(c) || isSpecialChar(c);
         });
 }
 
 // isValidProblem — валидирует описание неисправности
-bool isValidProblem(const string& problem) {
+bool isValidProblem(const std::string& problem) {
     return isValidTextWith(problem, [](unsigned char c) {
         return isCyrillicLetter(c) || isLatinLetter(c) ||
             c == ',' || c == '.' || c == '-' || c == '!' || c == '?';
@@ -103,7 +109,7 @@ bool isValidProblem(const string& problem) {
 }
 
 // isValidFullName — валидирует ФИО ответственного лица
-bool isValidFullName(const string& fullName) {
+bool isValidFullName(const std::string& fullName) {
     if (fullName.empty()) return false;
     int wordCount = 0;
     bool inWord = false;
@@ -135,11 +141,9 @@ bool isValidFullName(const string& fullName) {
 }
 
 // isValidPriority — проверяет, что строка содержит одну цифру от 1 до 5
-bool isValidPriority(const string& s) {
+bool isValidPriority(const std::string& s) {
     return s.length() == 1 && s[0] >= '1' && s[0] <= '5';
 }
-
-// ==================== РАЗБОР СТРОКИ ФАЙЛА ====================
 
 // sameContent — сравнивает две заявки по содержимому (без учёта ID и статуса)
 static bool sameContent(const Request& a, const Request& b) {
@@ -150,33 +154,39 @@ static bool sameContent(const Request& a, const Request& b) {
         a.responsiblePerson == b.responsiblePerson;
 }
 
+// trimTrailingSpaces — убирает хвостовые пробелы (спасает записи, сохранённые со пробелом в конце)
+static void trimTrailingSpaces(std::string& s) {
+    while (!s.empty() && s.back() == ' ') s.pop_back();
+}
+
 // parseRequestLine — разбирает одну строку файла в заявку и валидирует её поля
-bool parseRequestLine(const string& line, Request& out) {
-    istringstream iss(line);
-    string token;
-    vector<string> tokens;
-    while (getline(iss, token, '|')) tokens.push_back(token);
+bool parseRequestLine(const std::string& line, Request& out) {
+    std::istringstream iss(line);
+    std::string token;
+    std::vector<std::string> tokens;
+    while (std::getline(iss, token, '|')) tokens.push_back(token);
     if (tokens.size() < 7) return false;
     try {
-        out.id = stoi(tokens[0]);
+        out.id = std::stoi(tokens[0]);
         out.creationDate = tokens[1];
         out.equipmentName = tokens[2];
         out.problemDescription = tokens[3];
-        out.priority = stoi(tokens[4]);
+        out.priority = std::stoi(tokens[4]);
         out.responsiblePerson = tokens[5];
         out.status = Request::parseStatus(tokens[6]);
         if (out.priority < 1 || out.priority > 5) return false;
+        // Обрезаем хвостовые пробелы, чтобы не отклонять целиком валидную запись
+        trimTrailingSpaces(out.equipmentName);
+        trimTrailingSpaces(out.problemDescription);
         // Проверяем все текстовые поля через строгие валидаторы
         if (!isValidEquipment(out.equipmentName) || !isValidProblem(out.problemDescription)
             || !isValidFullName(out.responsiblePerson)) return false;
     }
     catch (...) {
-        return false; // Любая ошибка парсинга — строка бракуется
+        return false; // Любая ошибка парсинга (в т.ч. переполнение stoi) — строка бракуется
     }
     return true;
 }
-
-// ==================== ОЧЕРЕДЬ С ПРИОРИТЕТОМ ====================
 
 PriorityQueue::PriorityQueue() : head(nullptr) {}
 PriorityQueue::~PriorityQueue() { clear(); }
@@ -252,8 +262,6 @@ static QueueNode* findNodeInAllQueues(const PriorityQueue& q1, const PriorityQue
     return node;
 }
 
-// ==================== СИСТЕМА ЗАЯВОК ====================
-
 // Конструктор — инициализирует систему и загружает данные из файла
 MaintenanceSystem::MaintenanceSystem() : nextId(1), saveOnExit(true) { loadFromFile("requests.txt"); }
 // Деструктор — автоматически сохраняет данные при выходе
@@ -278,8 +286,9 @@ PriorityQueue* MaintenanceSystem::findQueueByRequestId(int id) {
     return nullptr;
 }
 
-// addRequest — вставляет готовую заявку в очередь по её статусу и обновляет счётчик ID
+// addRequest — вставляет готовую заявку по статусу; пропускает запись с уже существующим ID
 void MaintenanceSystem::addRequest(const Request& req) {
+    if (requestExists(req.id)) return; // Защита от дублирования ID при загрузке
     if (req.status == Status::New) newQueue.insert(req);
     else if (req.status == Status::Active) activeQueue.insert(req);
     else completedQueue.insert(req);
@@ -287,7 +296,7 @@ void MaintenanceSystem::addRequest(const Request& req) {
 }
 
 // writeQueueTo — записывает содержимое очереди в поток
-void MaintenanceSystem::writeQueueTo(ostream& out, const PriorityQueue& q) const {
+void MaintenanceSystem::writeQueueTo(std::ostream& out, const PriorityQueue& q) const {
     for (QueueNode* p = q.head; p; p = p->next) {
         const Request& r = p->data;
         out << r.id << "|" << r.creationDate << "|"
@@ -298,8 +307,8 @@ void MaintenanceSystem::writeQueueTo(ostream& out, const PriorityQueue& q) const
 }
 
 // createRequest — создаёт новую заявку и добавляет её в очередь новых
-int MaintenanceSystem::createRequest(const string& date, const string& equipment,
-    const string& problem, int priority, const string& responsible) {
+int MaintenanceSystem::createRequest(const std::string& date, const std::string& equipment,
+    const std::string& problem, int priority, const std::string& responsible) {
     int newId = nextId++;
     Request req(newId, date, equipment, problem, priority, responsible);
     newQueue.insert(req);
@@ -307,11 +316,11 @@ int MaintenanceSystem::createRequest(const string& date, const string& equipment
 }
 
 // updateRequest — обновляет данные существующей заявки (пустые строки = оставить прежнее)
-bool MaintenanceSystem::updateRequest(int id, const string& date, const string& equipment,
-    const string& problem, int priority, const string& responsible) {
+bool MaintenanceSystem::updateRequest(int id, const std::string& date, const std::string& equipment,
+    const std::string& problem, int priority, const std::string& responsible) {
     PriorityQueue* q = findQueueByRequestId(id);
     if (!q) {
-        cout << "[ОШИБКА] Заявка #" << id << " не найдена в системе.\n";
+        std::cout << "[ОШИБКА] Заявка #" << id << " не найдена в системе.\n";
         return false;
     }
     QueueNode* node = q->findById(id);
@@ -326,7 +335,7 @@ bool MaintenanceSystem::updateRequest(int id, const string& date, const string& 
     if (!responsible.empty()) oldReq.responsiblePerson = responsible;
 
     q->insert(oldReq);
-    cout << "\n[УСПЕХ] Данные заявки #" << id << " успешно обновлены.\n";
+    std::cout << "\n[УСПЕХ] Данные заявки #" << id << " успешно обновлены.\n";
     return true;
 }
 
@@ -334,26 +343,26 @@ bool MaintenanceSystem::updateRequest(int id, const string& date, const string& 
 bool MaintenanceSystem::deleteRequest(int id) {
     PriorityQueue* q = findQueueByRequestId(id);
     if (!q) {
-        cout << "[ОШИБКА] Заявка #" << id << " не найдена в системе.\n";
+        std::cout << "[ОШИБКА] Заявка #" << id << " не найдена в системе.\n";
         return false;
     }
     q->removeById(id);
-    cout << "\n[УСПЕХ] Заявка #" << id << " успешно удалена из системы.\n";
+    std::cout << "\n[УСПЕХ] Заявка #" << id << " успешно удалена из системы.\n";
     return true;
 }
 
 // selectNextRequest — переводит заявку с наивысшим приоритетом из "Новая" в "Активная"
 bool MaintenanceSystem::selectNextRequest() {
     if (newQueue.isEmpty()) {
-        cout << "\n[ИНФО] В очереди нет новых заявок. Нечего принимать в работу.\n";
+        std::cout << "\n[ИНФО] В очереди нет новых заявок. Нечего принимать в работу.\n";
         return false;
     }
     Request req;
     newQueue.extract(req);
     req.status = Status::Active;
     activeQueue.insert(req);
-    cout << "\n[УСПЕХ] Заявка #" << req.id << " принята в работу.\n";
-    cout << "  Статус изменен: Новая -> Активная\n";
+    std::cout << "\n[УСПЕХ] Заявка #" << req.id << " принята в работу.\n";
+    std::cout << "  Статус изменен: Новая -> Активная\n";
     return true;
 }
 
@@ -361,28 +370,28 @@ bool MaintenanceSystem::selectNextRequest() {
 bool MaintenanceSystem::completeRequest(int id) {
     QueueNode* node = activeQueue.findById(id);
     if (!node) {
-        cout << "[ОШИБКА] Завершить можно только заявку, находящуюся в статусе 'Активная'.\n";
+        std::cout << "[ОШИБКА] Завершить можно только заявку, находящуюся в статусе 'Активная'.\n";
         return false;
     }
     Request req = node->data;
     activeQueue.removeById(id);
     req.status = Status::Completed;
     completedQueue.insert(req);
-    cout << "\n[УСПЕХ] Заявка #" << id << " успешно завершена.\n";
-    cout << "  Статус изменен: Активная -> Завершенная\n";
+    std::cout << "\n[УСПЕХ] Заявка #" << id << " успешно завершена.\n";
+    std::cout << "  Статус изменен: Активная -> Завершенная\n";
     return true;
 }
 
 // printRequestBlock — выводит полную информацию о заявке в виде блока
 void MaintenanceSystem::printRequestBlock(const Request& r) const {
-    cout << "Заявка #" << r.id << "\n";
-    cout << "Статус:        " << r.getStatusString() << "\n";
-    cout << "Дата:          " << r.creationDate << "\n";
-    cout << "Оборудование:  " << r.equipmentName << "\n";
-    cout << "Проблема:      " << r.problemDescription << "\n";
-    cout << "Приоритет:     " << r.priority << " из 5\n";
-    cout << "Ответственный: " << r.responsiblePerson << "\n";
-    cout << "========================================\n";
+    std::cout << "Заявка #" << r.id << "\n";
+    std::cout << "Статус:        " << r.getStatusString() << "\n";
+    std::cout << "Дата:          " << r.creationDate << "\n";
+    std::cout << "Оборудование:  " << r.equipmentName << "\n";
+    std::cout << "Проблема:      " << r.problemDescription << "\n";
+    std::cout << "Приоритет:     " << r.priority << " из 5\n";
+    std::cout << "Ответственный: " << r.responsiblePerson << "\n";
+    std::cout << "========================================\n";
 }
 
 // viewRequestsByStatus — выводит все заявки заданного статуса
@@ -390,13 +399,13 @@ void MaintenanceSystem::viewRequestsByStatus(Status status) const {
     const PriorityQueue* queues[] = { &newQueue, &activeQueue, &completedQueue };
     const char* titles[] = { "НОВЫЕ ЗАЯВКИ", "АКТИВНЫЕ ЗАЯВКИ", "ЗАВЕРШЕННЫЕ ЗАЯВКИ" };
     int idx = static_cast<int>(status);
-    cout << "\n=== " << titles[idx] << " ===\n\n";
+    std::cout << "\n=== " << titles[idx] << " ===\n\n";
     bool found = false;
     for (QueueNode* p = queues[idx]->head; p; p = p->next) {
         printRequestBlock(p->data);
         found = true;
     }
-    if (!found) cout << "(Список пуст)\n\n";
+    if (!found) std::cout << "(Список пуст)\n\n";
 }
 
 // getRequestById — копирует данные заявки по её ID во выходной параметр
@@ -411,20 +420,20 @@ bool MaintenanceSystem::getRequestById(int id, Request& out) const {
 void MaintenanceSystem::findRequestById(int id) const {
     Request req;
     if (!getRequestById(id, req)) {
-        cout << "\n[ОШИБКА] Заявка #" << id << " не найдена в системе.\n";
+        std::cout << "\n[ОШИБКА] Заявка #" << id << " не найдена в системе.\n";
         return;
     }
-    cout << "\n";
+    std::cout << "\n";
     printRequestBlock(req);
 }
 
 // viewRequestsByPriority — выводит заявки с заданным приоритетом из всех очередей
 void MaintenanceSystem::viewRequestsByPriority(int priority) const {
     if (priority < 1 || priority > 5) {
-        cout << "[ОШИБКА] Приоритет должен быть в диапазоне от 1 до 5.\n";
+        std::cout << "[ОШИБКА] Приоритет должен быть в диапазоне от 1 до 5.\n";
         return;
     }
-    cout << "\n=== ЗАЯВКИ С ПРИОРИТЕТОМ " << priority << " ===\n\n";
+    std::cout << "\n=== ЗАЯВКИ С ПРИОРИТЕТОМ " << priority << " ===\n\n";
     bool found = false;
     const PriorityQueue* queues[] = { &newQueue, &activeQueue, &completedQueue };
     for (const auto* q : queues) {
@@ -435,12 +444,12 @@ void MaintenanceSystem::viewRequestsByPriority(int priority) const {
             }
         }
     }
-    if (!found) cout << "(Заявки с указанным приоритетом не найдены)\n\n";
+    if (!found) std::cout << "(Заявки с указанным приоритетом не найдены)\n\n";
 }
 
 // getAllRequests — возвращает вектор всех заявок из всех очередей
-vector<Request> MaintenanceSystem::getAllRequests() const {
-    vector<Request> result;
+std::vector<Request> MaintenanceSystem::getAllRequests() const {
+    std::vector<Request> result;
     const PriorityQueue* queues[] = { &newQueue, &activeQueue, &completedQueue };
     for (const auto* q : queues) {
         for (QueueNode* p = q->head; p; p = p->next) {
@@ -467,13 +476,13 @@ int MaintenanceSystem::findDuplicateRequestId(const Request& req) const {
 }
 
 // parseFileToRequests — парсит файл и извлекает валидные заявки в вектор
-bool MaintenanceSystem::parseFileToRequests(const string& filename, vector<Request>& outRequests, int& skippedLines) const {
-    ifstream file(filename);
+bool MaintenanceSystem::parseFileToRequests(const std::string& filename, std::vector<Request>& outRequests, int& skippedLines) const {
+    std::ifstream file(filename);
     if (!file.is_open()) return false;
     skippedLines = 0;
     outRequests.clear();
-    string line;
-    while (getline(file, line)) {
+    std::string line;
+    while (std::getline(file, line)) {
         if (line.empty()) continue;
         Request req;
         if (parseRequestLine(line, req)) outRequests.push_back(req);
@@ -483,41 +492,64 @@ bool MaintenanceSystem::parseFileToRequests(const string& filename, vector<Reque
 }
 
 // findIdConflicts — находит ID из файла, которые уже существуют в текущей базе
-vector<int> MaintenanceSystem::findIdConflicts(const vector<Request>& fileRequests) const {
-    vector<int> conflicts;
+std::vector<int> MaintenanceSystem::findIdConflicts(const std::vector<Request>& fileRequests) const {
+    std::vector<int> conflicts;
     for (const auto& req : fileRequests) {
         if (requestExists(req.id)) conflicts.push_back(req.id);
     }
     return conflicts;
 }
 
-// loadRequestsFromVector — загружает заявки из вектора с обработкой дубликатов
-bool MaintenanceSystem::loadRequestsFromVector(const vector<Request>& fileRequests, bool merge, string& error, int skippedLines) {
-    // Шаг A: убираем дубликаты внутри файла (по содержимому, без учёта статуса)
-    vector<Request> unique;
-    int duplicatesInFile = 0;
+// removeImportDuplicates — шаг A: дубликаты внутри файла (ID или содержимое); шаг B: дубликаты с базой при merge
+std::vector<Request> MaintenanceSystem::removeImportDuplicates(const std::vector<Request>& fileRequests, bool merge,
+    int& duplicatesInFile, int& duplicatesWithBase) const {
+    duplicatesInFile = 0;
+    duplicatesWithBase = 0;
+    std::vector<Request> unique;
     for (const auto& req : fileRequests) {
-        bool isDup = any_of(unique.begin(), unique.end(),
-            [&](const Request& existing) { return sameContent(existing, req); });
+        bool isDup = std::any_of(unique.begin(), unique.end(),
+            [&](const Request& existing) {
+                return existing.id == req.id || sameContent(existing, req);
+            });
         if (isDup) duplicatesInFile++;
         else unique.push_back(req);
     }
-
-    // Шаг B: при объединении убираем дубликаты с текущей базой
-    int duplicatesWithBase = 0;
     if (merge) {
-        vector<Request> finalRequests;
+        std::vector<Request> finalRequests;
         for (const auto& req : unique) {
             if (findDuplicateRequestId(req) != -1) duplicatesWithBase++;
             else finalRequests.push_back(req);
         }
         unique = finalRequests;
     }
+    return unique;
+}
 
-    // Шаг C: если режим замены — очищаем текущую базу
+// findImportIdConflicts — конфликты ID только для тех заявок файла, которые пройдут дедупликацию
+std::vector<int> MaintenanceSystem::findImportIdConflicts(const std::vector<Request>& fileRequests, bool merge) const {
+    int dupInFile = 0, dupWithBase = 0;
+    std::vector<Request> unique = removeImportDuplicates(fileRequests, merge, dupInFile, dupWithBase);
+    return findIdConflicts(unique);
+}
+
+// loadRequestsFromVector — загружает заявки; конфликтующие ID базы удаляются только на этапе commit
+bool MaintenanceSystem::loadRequestsFromVector(const std::vector<Request>& fileRequests, bool merge, std::string& error,
+    int skippedLines, bool replaceConflictingIds) {
+    int duplicatesInFile = 0, duplicatesWithBase = 0;
+    std::vector<Request> unique = removeImportDuplicates(fileRequests, merge, duplicatesInFile, duplicatesWithBase);
+
+    // Удаляем конфликтующие записи базы непосредственно перед вставкой (после всех точек отмены)
+    if (merge && replaceConflictingIds) {
+        for (const auto& req : unique) {
+            PriorityQueue* q = findQueueByRequestId(req.id);
+            if (q) q->removeById(req.id);
+        }
+    }
+
+    // Если режим замены — очищаем текущую базу
     if (!merge) clearAll();
 
-    // Шаг D: добавляем уникальные заявки в соответствующие очереди
+    // Добавляем уникальные заявки в соответствующие очереди
     for (const auto& req : unique) addRequest(req);
 
     int loaded = (int)unique.size();
@@ -527,16 +559,16 @@ bool MaintenanceSystem::loadRequestsFromVector(const vector<Request>& fileReques
     }
 
     // Формируем итоговое сообщение с полной статистикой
-    error = "Загружено записей: " + to_string(loaded);
-    if (skippedLines > 0) error += ", пропущено поврежденных: " + to_string(skippedLines);
-    if (duplicatesInFile > 0) error += ", повторяющихся ID внутри файла: " + to_string(duplicatesInFile);
-    if (duplicatesWithBase > 0) error += ", дубликатов с текущей базой: " + to_string(duplicatesWithBase);
+    error = "Загружено записей: " + std::to_string(loaded);
+    if (skippedLines > 0) error += ", пропущено поврежденных: " + std::to_string(skippedLines);
+    if (duplicatesInFile > 0) error += ", повторяющихся ID внутри файла: " + std::to_string(duplicatesInFile);
+    if (duplicatesWithBase > 0) error += ", дубликатов с текущей базой: " + std::to_string(duplicatesWithBase);
     return true;
 }
 
 // saveToUserFile — сохраняет данные в файл, выбранный пользователем
-bool MaintenanceSystem::saveToUserFile(const string& filename, string& error) const {
-    ofstream file(filename);
+bool MaintenanceSystem::saveToUserFile(const std::string& filename, std::string& error) const {
+    std::ofstream file(filename);
     if (!file.is_open()) {
         error = "Не удалось открыть файл \"" + filename + "\" для записи.";
         return false;
@@ -549,27 +581,25 @@ bool MaintenanceSystem::saveToUserFile(const string& filename, string& error) co
 }
 
 // saveToFile — сохраняет все очереди в файл (игнорируя ошибку, для автосохранения)
-void MaintenanceSystem::saveToFile(const string& filename) const {
-    string error;
+void MaintenanceSystem::saveToFile(const std::string& filename) const {
+    std::string error;
     saveToUserFile(filename, error);
 }
 
-// loadFromFile — загружает данные из файла при старте программы
-void MaintenanceSystem::loadFromFile(const string& filename) {
-    vector<Request> requests;
+// loadFromFile — загружает данные из файла при старте (дубли ID пропускаются через addRequest)
+void MaintenanceSystem::loadFromFile(const std::string& filename) {
+    std::vector<Request> requests;
     int skipped = 0;
     if (!parseFileToRequests(filename, requests, skipped)) return;
     for (const auto& req : requests) addRequest(req);
 }
 
-// ==================== ФАЙЛОВЫЕ ОПЕРАЦИИ ====================
-
 // hasAtLeastOneValidLine — проверяет, содержит ли файл хотя бы одну валидную заявку
-static bool hasAtLeastOneValidLine(const string& filename) {
-    ifstream file(filename);
+static bool hasAtLeastOneValidLine(const std::string& filename) {
+    std::ifstream file(filename);
     if (!file.is_open()) return false;
-    string line;
-    while (getline(file, line)) {
+    std::string line;
+    while (std::getline(file, line)) {
         if (line.empty()) continue;
         Request req;
         if (parseRequestLine(line, req)) return true; // Достаточно первой валидной строки
@@ -578,24 +608,24 @@ static bool hasAtLeastOneValidLine(const string& filename) {
 }
 
 // getTxtFiles — возвращает отсортированный список .txt файлов в текущей директории
-vector<string> getTxtFiles(bool onlyValid) {
-    vector<string> files;
+std::vector<std::string> getTxtFiles(bool onlyValid) {
+    std::vector<std::string> files;
     WIN32_FIND_DATAA findData;
     HANDLE hFind = FindFirstFileA("*.txt", &findData);
     if (hFind != INVALID_HANDLE_VALUE) {
         do {
             if (findData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
-            string fname = findData.cFileName;
+            std::string fname = findData.cFileName;
             if (!onlyValid || hasAtLeastOneValidLine(fname)) files.push_back(fname);
         } while (FindNextFileA(hFind, &findData));
         FindClose(hFind);
     }
-    sort(files.begin(), files.end());
+    std::sort(files.begin(), files.end());
     return files;
 }
 
 // getValidSaveFiles — возвращает список .txt файлов с валидными данными
-vector<string> getValidSaveFiles() { return getTxtFiles(true); }
+std::vector<std::string> getValidSaveFiles() { return getTxtFiles(true); }
 
 // getAllTxtFiles — возвращает список всех .txt файлов
-vector<string> getAllTxtFiles() { return getTxtFiles(false); }
+std::vector<std::string> getAllTxtFiles() { return getTxtFiles(false); }

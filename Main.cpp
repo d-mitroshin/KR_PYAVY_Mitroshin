@@ -1,7 +1,7 @@
 #include "System.h"
 #include "Interface.h"
 
-// main — точка входа в программу
+// main - точка входа в программу
 int main() {
     setupConsole();           // Настройка кодировки консоли для кириллицы
     MaintenanceSystem system; // Создание системы (автоматически загружает requests.txt)
