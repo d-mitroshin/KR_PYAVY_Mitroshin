@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <fstream>
 #include <sstream>
+#include <cstdio>
 
 // isCyrillicLetter — проверяет, является ли символ кириллической буквой (Windows-1251 и DOS-866)
 bool isCyrillicLetter(unsigned char c) {
@@ -63,7 +64,7 @@ int validateDate(const std::string& date, std::string& errorMsg) {
         errorMsg = "Месяц вне допустимого диапазона (01-12).";
         return 2;
     }
-    // Количество дней в каждом месяце (индекс 0 — заглушка для удобства индексации)
+    // Количество дней в каждом месяце (индекс 0 - заглушка для удобства индексации)
     int daysInMonth[] = { 0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
     int maxDays = daysInMonth[month];
     // Корректировка для февраля в високосном году
@@ -82,7 +83,7 @@ bool isValidTextWith(const std::string& text, bool (*charAllowed)(unsigned char)
     for (char ch : text) {
         unsigned char c = static_cast<unsigned char>(ch);
         if (c == ' ') {
-            if (lastWasSpace) return false; // Два пробела подряд — ошибка
+            if (lastWasSpace) return false; // Два пробела подряд - ошибка
             lastWasSpace = true;
         }
         else {
@@ -159,6 +160,12 @@ static void trimTrailingSpaces(std::string& s) {
     while (!s.empty() && s.back() == ' ') s.pop_back();
 }
 
+// fileExists — проверяет наличие файла по имени
+static bool fileExists(const std::string& filename) {
+    std::ifstream file(filename);
+    return file.good();
+}
+
 // parseRequestLine — разбирает одну строку файла в заявку и валидирует её поля
 bool parseRequestLine(const std::string& line, Request& out) {
     std::istringstream iss(line);
@@ -183,7 +190,7 @@ bool parseRequestLine(const std::string& line, Request& out) {
             || !isValidFullName(out.responsiblePerson)) return false;
     }
     catch (...) {
-        return false; // Любая ошибка парсинга (в т.ч. переполнение stoi) — строка бракуется
+        return false; // Любая ошибка парсинга (в т.ч. переполнение stoi) - строка бракуется
     }
     return true;
 }
@@ -459,6 +466,16 @@ std::vector<Request> MaintenanceSystem::getAllRequests() const {
     return result;
 }
 
+// getRequestCount — возвращает общее количество заявок во всех очередях
+size_t MaintenanceSystem::getRequestCount() const {
+    size_t count = 0;
+    const PriorityQueue* queues[] = { &newQueue, &activeQueue, &completedQueue };
+    for (const auto* q : queues) {
+        for (QueueNode* p = q->head; p; p = p->next) count++;
+    }
+    return count;
+}
+
 // requestExists — проверяет, существует ли заявка с заданным ID в системе
 bool MaintenanceSystem::requestExists(int id) const {
     return findNodeInAllQueues(newQueue, activeQueue, completedQueue, id) != nullptr;
@@ -546,7 +563,7 @@ bool MaintenanceSystem::loadRequestsFromVector(const std::vector<Request>& fileR
         }
     }
 
-    // Если режим замены — очищаем текущую базу
+    // Если режим замены - очищаем текущую базу
     if (!merge) clearAll();
 
     // Добавляем уникальные заявки в соответствующие очереди
@@ -566,24 +583,82 @@ bool MaintenanceSystem::loadRequestsFromVector(const std::vector<Request>& fileR
     return true;
 }
 
-// saveToUserFile — сохраняет данные в файл, выбранный пользователем
+// saveToUserFile — безопасное сохранение: сначала временный файл и проверка, затем замена с резервной копией
 bool MaintenanceSystem::saveToUserFile(const std::string& filename, std::string& error) const {
-    std::ofstream file(filename);
-    if (!file.is_open()) {
-        error = "Не удалось открыть файл \"" + filename + "\" для записи.";
+    // Шаг 1: формируем полное содержимое в памяти, целевой файл пока не трогаем
+    std::ostringstream buffer;
+    writeQueueTo(buffer, newQueue);
+    writeQueueTo(buffer, activeQueue);
+    writeQueueTo(buffer, completedQueue);
+    std::string data = buffer.str();
+
+    // Шаг 2: записываем данные во временный файл и проверяем состояние потока
+    std::string tempName = filename + ".tmp";
+    {
+        std::ofstream temp(tempName);
+        if (!temp.is_open()) {
+            error = "Не удалось создать временный файл \"" + tempName + "\".";
+            return false;
+        }
+        temp.write(data.data(), static_cast<std::streamsize>(data.size()));
+        temp.flush();
+        if (!temp.good()) {
+            temp.close();
+            std::remove(tempName.c_str());
+            error = "Ошибка записи во временный файл. Исходный файл не изменён.";
+            return false;
+        }
+        temp.close();
+        if (temp.fail()) {
+            std::remove(tempName.c_str());
+            error = "Ошибка закрытия временного файла. Исходный файл не изменён.";
+            return false;
+        }
+    }
+
+    // Шаг 3: обратная проверка записанного - количество заявок должно совпасть
+    std::vector<Request> written;
+    int skippedWritten = 0;
+    if (!parseFileToRequests(tempName, written, skippedWritten) ||
+        skippedWritten > 0 || written.size() != getRequestCount()) {
+        std::remove(tempName.c_str());
+        error = "Проверка записанных данных не пройдена. Исходный файл не изменён.";
         return false;
     }
-    writeQueueTo(file, newQueue);
-    writeQueueTo(file, activeQueue);
-    writeQueueTo(file, completedQueue);
+
+    // Шаг 4: резервная копия существующего файла, чтобы данные нельзя было потерять
+    std::string backupName = filename + ".bak";
+    bool hadOriginal = fileExists(filename);
+    if (hadOriginal) {
+        std::remove(backupName.c_str());
+        if (std::rename(filename.c_str(), backupName.c_str()) != 0) {
+            std::remove(tempName.c_str());
+            error = "Не удалось создать резервную копию файла (возможно, файл занят). Исходный файл не изменён.";
+            return false;
+        }
+    }
+
+    // Шаг 5: временный файл занимает место целевого; при неудаче возвращаем исходный
+    if (std::rename(tempName.c_str(), filename.c_str()) != 0) {
+        std::remove(tempName.c_str());
+        if (hadOriginal && std::rename(backupName.c_str(), filename.c_str()) != 0) {
+            error = "Не удалось заменить файл. Исходные данные сохранены в \"" + backupName + "\".";
+            return false;
+        }
+        error = "Не удалось заменить файл. Исходный файл восстановлен.";
+        return false;
+    }
+
     error.clear();
     return true;
 }
 
-// saveToFile — сохраняет все очереди в файл (игнорируя ошибку, для автосохранения)
+// saveToFile — автосохранение с проверкой результата, чтобы не терять данные молча
 void MaintenanceSystem::saveToFile(const std::string& filename) const {
     std::string error;
-    saveToUserFile(filename, error);
+    if (!saveToUserFile(filename, error)) {
+        std::cout << "\n[ОШИБКА] Автосохранение не выполнено: " << error << "\n";
+    }
 }
 
 // loadFromFile — загружает данные из файла при старте (дубли ID пропускаются через addRequest)

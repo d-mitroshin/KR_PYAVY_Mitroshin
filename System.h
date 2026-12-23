@@ -37,7 +37,7 @@ struct Request {
     std::string creationDate;      // Дата создания (ДД.ММ.ГГГГ)
     std::string equipmentName;     // Наименование оборудования
     std::string problemDescription;// Описание неисправности
-    int priority;                  // Приоритет (1-5, где 5 — наивысший)
+    int priority;                  // Приоритет (1-5, где 5 - наивысший)
     std::string responsiblePerson; // ФИО ответственного лица
     Status status;                 // Текущий статус заявки
 
@@ -138,6 +138,8 @@ public:
     void findRequestById(int id) const;
     void viewRequestsByPriority(int priority) const;
     std::vector<Request> getAllRequests() const;
+    // getRequestCount — возвращает общее количество заявок во всех очередях
+    size_t getRequestCount() const;
     bool requestExists(int id) const;
     int findDuplicateRequestId(const Request& req) const;
     bool parseFileToRequests(const std::string& filename, std::vector<Request>& outRequests, int& skippedLines) const;
@@ -150,12 +152,13 @@ public:
     // loadRequestsFromVector — загружает заявки; replaceConflictingIds удаляет конфликтующие ID базы
     bool loadRequestsFromVector(const std::vector<Request>& fileRequests, bool merge, std::string& error,
         int skippedLines, bool replaceConflictingIds);
+    // saveToUserFile — безопасное сохранение: временный файл, проверка, резервная копия, замена
     bool saveToUserFile(const std::string& filename, std::string& error) const;
     void saveToFile(const std::string& filename) const;
     void loadFromFile(const std::string& filename);
 };
 
-// getTxtFiles — возвращает отсортированный список .txt файлов (onlyValid — только с валидными заявками)
+// getTxtFiles — возвращает отсортированный список .txt файлов (onlyValid - только с валидными заявками)
 std::vector<std::string> getTxtFiles(bool onlyValid);
 // getValidSaveFiles — список .txt файлов с валидными данными
 std::vector<std::string> getValidSaveFiles();

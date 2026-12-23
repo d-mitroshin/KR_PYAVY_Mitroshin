@@ -6,6 +6,7 @@
 #include <iomanip>
 #include <algorithm>
 #include <functional>
+#include <fstream>
 
 // clearScreen — очищает консоль
 static void clearScreen() { system("cls"); }
@@ -28,7 +29,7 @@ static void waitForEnter(const std::string& prompt = "Для продолжения нажмите En
 static int readKey() {
     while (true) {
         int key = _getch();
-        // Расширенная клавиша приходит двумя байтами: если второй ждёт в буфере — пропускаем оба
+        // Расширенная клавиша приходит двумя байтами: если второй ждёт в буфере - пропускаем оба
         if ((key == 0 || key == 224) && _kbhit()) {
             _getch();
             continue;
@@ -43,6 +44,12 @@ static void backspace(std::string& s) {
         s.pop_back();
         std::cout << "\b \b";
     }
+}
+
+// fileExists — проверяет наличие файла по имени
+static bool fileExists(const std::string& filename) {
+    std::ifstream file(filename);
+    return file.good();
 }
 
 // readMenuDigit — считывает одну цифру из разрешённого набора без ожидания Enter
@@ -100,7 +107,7 @@ static int readMenuChoice() {
         }
         if (isDigit(uc)) {
             char c = static_cast<char>(uc);
-            // Первая цифра — любая, вторая — только '0' после '1' (для ввода "10")
+            // Первая цифра - любая, вторая - только '0' после '1' (для ввода "10")
             if (result.empty() && c >= '0' && c <= '9') {
                 result += c;
                 std::cout << c;
@@ -151,7 +158,7 @@ static std::string readFilteredInput(const std::string& prompt, FilterType type)
             else allow = isCyrillicLetter(uc) || isLatinLetter(uc) || isDigit(uc) || isSpecialChar(uc);
         }
         else if (type == FilterType::TextWithCommas) {
-            // Быстрый выход по '0' в пустом поле — сигнал возврата в меню
+            // Быстрый выход по '0' в пустом поле - сигнал возврата в меню
             if (uc == '0' && result.empty()) {
                 std::cout << "0\n";
                 return "0";
@@ -170,7 +177,7 @@ static std::string readFilteredInput(const std::string& prompt, FilterType type)
             else if (uc == '-') allow = !result.empty() && result.back() != ' ' && result.back() != '-';
             else allow = isCyrillicLetter(uc) || isLatinLetter(uc);
 
-            // Автоматическая капитализация: после пробела/дефиса — заглавная, иначе — строчная
+            // Автоматическая капитализация: после пробела/дефиса - заглавная, иначе - строчная
             if (allow && (isCyrillicLetter(uc) || isLatinLetter(uc))) {
                 bool capitalizeNext = result.empty() || result.back() == ' ' || result.back() == '-';
                 if (capitalizeNext) {
@@ -291,7 +298,7 @@ static bool readUpdateField(const std::string& prompt, FilterType filter,
     out = readFilteredInput("", filter);
     if (out == "0") return false;
     if (trim) while (!out.empty() && out.back() == ' ') out.pop_back();
-    if (out.empty()) return true; // Пустой ввод — оставляем прежнее значение
+    if (out.empty()) return true; // Пустой ввод - оставляем прежнее значение
     std::string msg;
     if (validate(out, msg)) return true;
     std::cout << "\n[ОШИБКА] " << msg << "\n";
@@ -437,7 +444,7 @@ static void handleUpdate(MaintenanceSystem& system) {
         std::cout << "Введите номер заявки для изменения и нажмите Enter.\n";
         std::cout << "Для возврата в главное меню введите 0 и нажмите Enter.\n\n";
         int id = readRequestId("Введите номер заявки: ", system);
-        if (id == -1 || id == -2) return; // Отмена или заявка не найдена — выход в меню
+        if (id == -1 || id == -2) return; // Отмена или заявка не найдена - выход в меню
 
         // Получаем текущие данные заявки для частичного обновления
         Request oldReq;
@@ -727,12 +734,32 @@ static void handleSaveFile(MaintenanceSystem& system) {
     std::string finalFilename;
     if (isNumber) {
         int choice = std::stoi(input);
-        // Если номер в диапазоне списка — перезаписываем существующий файл
+        // Если номер в диапазоне списка - перезаписываем существующий файл
         if (choice >= 1 && choice <= (int)files.size()) finalFilename = files[choice - 1];
         else finalFilename = normalizeFileName(input);
     }
     else {
         finalFilename = normalizeFileName(input); // Добавляем .txt к новому имени
+    }
+
+    // Перед перезаписью существующего файла показываем, сколько данных будет заменено
+    if (fileExists(finalFilename)) {
+        std::vector<Request> existing;
+        int skippedExisting = 0;
+        system.parseFileToRequests(finalFilename, existing, skippedExisting);
+        std::cout << "\n[ВНИМАНИЕ] Файл \"" << finalFilename << "\" уже существует.\n";
+        std::cout << "Корректных записей в файле: " << existing.size() << "\n";
+        std::cout << "Записей в памяти программы: " << system.getRequestCount() << "\n";
+        std::cout << "Перезапись полностью заменит содержимое файла данными из памяти.\n";
+        std::cout << "Предыдущая версия файла будет сохранена как \"" << finalFilename << ".bak\".\n";
+        std::cout << "  1. Перезаписать файл\n";
+        std::cout << "  0. Отменить сохранение\n\n";
+        std::cout << "Ваш выбор: ";
+        if (readMenuDigit("01") == '0') {
+            std::cout << "\nСохранение отменено.\n";
+            waitForEnter();
+            return;
+        }
     }
 
     std::string error;
